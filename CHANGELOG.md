@@ -8,7 +8,7 @@
 - Preserve symlinks and permissions when writing atomically; clean up temporary files after write failures.
 - Handle very large files without hitting the JavaScript argument limit.
 - Vendor the diff implementation, skip redundant toolset updates, and clear render state at session boundaries.
-- Support npm and Bun for development and distribute the fork through GitHub only. The Codex patch language and matching behavior are unchanged.
+- Use npm for development and CI and distribute the fork through GitHub only. The Codex patch language and matching behavior are unchanged.
 
 ## Upstream unreleased changes at the fork point
 

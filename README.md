@@ -61,7 +61,7 @@ changes are:
 | 7 | Dead `freeform` tool-format code removed | Not read by the Pi SDK (≥ 1.12); grammar-constrained sampling via `constrainedSampling` remains | `src/index.ts` | `test/grammar-tool.test.ts`, `test/index.test.ts` |
 | 8 | `hasErrorCode` defined once and exported from `write-file-atomic.ts` | Deduplication | `src/write-file-atomic.ts`, `src/index.ts` | — |
 | 9 | Pi packages and `typebox` declared as peer dependencies | Pi provides these at runtime; `diff` is used only in tests | `package.json` | — |
-| 10 | Dev tooling updated for Pi 1.12.0, TypeScript 7.1, Vitest 5, and Biome 2.6 | Use committed lockfiles for reproducible npm and Bun checks | `package.json`, `package-lock.json` | — |
+| 10 | Dev tooling updated for Pi 1.12.0, TypeScript 7.1, Vitest 5, and Biome 2.6 | Use `package-lock.json` for reproducible npm checks | `package.json`, `package-lock.json` | — |
 | 11 | Regression coverage expanded from 76 to 116 tests | Covers the fork’s tool behavior, rendering, and file handling | `test/` | `npm run check` |
 
 ## Development
@@ -70,8 +70,6 @@ changes are:
 npm ci
 npm run check  # typecheck, lint, and tests
 ```
-
-With Bun 1.4.4, use `bun install --frozen-lockfile` and `bun run check` instead.
 
 To try the checkout without installing it, run `pi --no-extensions -e ./src/index.ts`.
 

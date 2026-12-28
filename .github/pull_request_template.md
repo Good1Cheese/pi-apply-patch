@@ -6,7 +6,7 @@
 
 ## Verification
 
-- [ ] `npm run check` or `bun run check` (typecheck, lint, and tests)
+- [ ] `npm run check` (typecheck, lint, and tests)
 - [ ] `npm pack --dry-run` (release sanity)
 - [ ] `pi -e ./src/index.ts` smoke-tested locally, if behavior changed
 
