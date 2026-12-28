@@ -1,8 +1,10 @@
 node_modules/
-dist/
 coverage/
+dist/
 *.log
+*.tgz
+*.tsbuildinfo
 .DS_Store
-
-# Sisyphus working files at project root only
-/.sisyphus/
+.env
+.env.*
+!.env.example

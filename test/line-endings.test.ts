@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { applyPatchDetailed, createApplyPatchTool } from "../src/index.js";
+import { SourceText } from "../src/line-endings.js";
 
 const tempDirectories: string[] = [];
 const identityTheme = {
@@ -126,5 +127,37 @@ describe("apply_patch line endings", () => {
 		// then
 		expect(rendered).toContain("• Edited sample.txt (+1 -1)");
 		expect(await readFile(file, "utf8")).toBe("keep\r\nafter\r\nkeep too\r\n");
+	});
+});
+
+describe("SourceText.replace", () => {
+	it("#given a 300k-line file #when the middle and the tail are replaced #then it completes with the expected text", () => {
+		// given
+		const total = 300_000;
+		const source = SourceText.parse(`${Array.from({ length: total }, (_, index) => `line${index}`).join("\n")}\n`);
+
+		// when
+		const result = source.replace([
+			{ start: 150_000, oldLength: 2, newLines: ["inserted-a", "inserted-b"] },
+			{ start: total - 2, oldLength: 2, newLines: ["tail-1", "tail-2", "tail-3"] },
+		]);
+
+		// then
+		const expectedLines = Array.from({ length: 150_000 }, (_, index) => `line${index}\n`);
+		expectedLines.push("inserted-a\n", "inserted-b\n");
+		for (let index = 150_002; index < total - 2; index++) expectedLines.push(`line${index}\n`);
+		expectedLines.push("tail-1\n", "tail-2\n", "tail-3\n");
+		expect(result).toBe(expectedLines.join(""));
+	});
+
+	it("#given mixed CRLF and LF #when a middle range is replaced #then untouched lines keep their endings and inserted lines use the first ending", () => {
+		// given
+		const source = SourceText.parse("one\r\ntwo\nthree\r\nfour");
+
+		// when
+		const result = source.replace([{ start: 2, oldLength: 1, newLines: ["THREE", "between"] }]);
+
+		// then
+		expect(result).toBe("one\r\ntwo\nTHREE\r\nbetween\r\nfour\r\n");
 	});
 });

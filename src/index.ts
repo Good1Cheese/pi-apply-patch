@@ -11,10 +11,10 @@ import {
 	withFileMutationQueue,
 } from "@earendil-works/pi-coding-agent";
 import { Box, Container, Spacer, Text } from "@earendil-works/pi-tui";
-import * as Diff from "diff";
 import { Type } from "typebox";
+import { diffLines, diffWords } from "./diff.js";
 import { type ContextLineIndex, type LineReplacement, replacementsAroundContext, SourceText } from "./line-endings.js";
-import { writeFileAtomic } from "./write-file-atomic.js";
+import { hasErrorCode, writeFileAtomic } from "./write-file-atomic.js";
 
 const APPLY_PATCH_PARAMS = Type.Object({
 	input: Type.String({
@@ -35,15 +35,7 @@ type PatchChunk = {
 	isEndOfFile: boolean;
 };
 
-export type FreeformToolFormat = {
-	type: "grammar";
-	syntax: "lark";
-	definition: string;
-};
-
-type ApplyPatchToolDefinition = ToolDefinition<typeof APPLY_PATCH_PARAMS, ApplyPatchToolDetails | undefined> & {
-	freeform: FreeformToolFormat;
-};
+type ApplyPatchToolDefinition = ToolDefinition<typeof APPLY_PATCH_PARAMS, ApplyPatchToolDetails | undefined>;
 
 export type ApplyPatchExtensionAPI = Pick<ExtensionAPI, "on" | "getActiveTools" | "setActiveTools"> & {
 	registerTool: (tool: ApplyPatchToolDefinition) => void;
@@ -158,14 +150,7 @@ type ApplyPatchRenderState = {
 };
 
 type ApplyPatchThemeColor =
-	| "accent"
-	| "error"
-	| "muted"
-	| "toolDiffAdded"
-	| "toolDiffContext"
-	| "toolDiffRemoved"
-	| "toolOutput"
-	| "toolTitle";
+	"accent" | "error" | "muted" | "toolDiffAdded" | "toolDiffContext" | "toolDiffRemoved" | "toolOutput" | "toolTitle";
 
 type ApplyPatchThemeBg = "toolErrorBg" | "toolPendingBg" | "toolSuccessBg";
 
@@ -175,10 +160,6 @@ type ApplyPatchTheme = {
 	bold: (text: string) => string;
 	inverse: (text: string) => string;
 };
-
-function hasErrorCode(error: unknown, code: string): boolean {
-	return Boolean(error && typeof error === "object" && "code" in error && error.code === code);
-}
 
 const GPT_APPLY_PATCH_PROVIDERS = new Set(["openai", "openai-codex", "azure-openai-responses", "github-copilot"]);
 const GPT_APPLY_PATCH_APIS = new Set(["openai-responses", "openai-codex-responses"]);
@@ -471,7 +452,7 @@ export function extractPatchedPaths(patchText: string): string[] {
 }
 
 function createPatchDiff(oldContent: string, newContent: string): { diff: string; added: number; removed: number } {
-	const parts = Diff.diffLines(oldContent, newContent);
+	const parts = diffLines(oldContent, newContent);
 	const oldLines = oldContent.split("\n");
 	const newLines = newContent.split("\n");
 	const lineNumWidth = String(Math.max(oldLines.length, newLines.length)).length;
@@ -648,6 +629,11 @@ export function clearApplyPatchRenderState(): void {
 	applyPatchRenderStates.clear();
 }
 
+/** Test-only: memo size probe. Production paths must keep the memo empty (cleared on session_start and agent_end). */
+export function getApplyPatchRenderStateSize(): number {
+	return applyPatchRenderStates.size;
+}
+
 export function formatInFlightCallText(patchText: string): string {
 	const paths = extractPatchedPaths(patchText);
 	if (paths.length === 0) {
@@ -705,7 +691,7 @@ function renderInlineDiff(
 	newContent: string,
 	theme: ApplyPatchTheme,
 ): { added: string; removed: string } {
-	const parts = Diff.diffWords(replaceTabs(oldContent), replaceTabs(newContent));
+	const parts = diffWords(replaceTabs(oldContent), replaceTabs(newContent));
 	let added = "";
 	let removed = "";
 	let firstAdded = true;
@@ -1396,17 +1382,30 @@ async function withPatchFileMutationQueues<T>(filePaths: string[], operation: ()
 	return runQueued(0);
 }
 
+function sameToolNameSets(left: string[], right: string[]): boolean {
+	if (left.length !== right.length) {
+		return false;
+	}
+	const sortedLeft = [...left].sort();
+	const sortedRight = [...right].sort();
+	return sortedLeft.every((toolName, index) => toolName === sortedRight[index]);
+}
+
 function syncToolset(
 	pi: Pick<ExtensionAPI, "getActiveTools" | "setActiveTools">,
 	model: Model<string> | undefined,
 ): void {
 	const currentToolNames = pi.getActiveTools();
-	if (isOpenAIGptModel(model)) {
-		pi.setActiveTools(replaceEditToolsWithApplyPatch(currentToolNames));
+	const desiredToolNames = isOpenAIGptModel(model)
+		? replaceEditToolsWithApplyPatch(currentToolNames)
+		: replaceApplyPatchWithEditTools(currentToolNames);
+	// setActiveTools rebuilds the system prompt, so skip the call when the desired names are already active
+	// (also keeps the existing order instead of reordering an equivalent set).
+	if (sameToolNameSets(currentToolNames, desiredToolNames)) {
 		return;
 	}
 
-	pi.setActiveTools(replaceApplyPatchWithEditTools(currentToolNames));
+	pi.setActiveTools(desiredToolNames);
 }
 
 export function createApplyPatchTool(): ApplyPatchToolDefinition {
@@ -1502,6 +1501,7 @@ export function createApplyPatchTool(): ApplyPatchToolDefinition {
 						},
 					],
 					details: preview ? { preview, result } : { result },
+					isError: true,
 				};
 			}
 
@@ -1558,19 +1558,14 @@ export function createApplyPatchTool(): ApplyPatchToolDefinition {
 		},
 	});
 
-	return Object.assign(tool, {
-		freeform: {
-			type: "grammar",
-			syntax: "lark",
-			definition: APPLY_PATCH_LARK_GRAMMAR,
-		} satisfies FreeformToolFormat,
-	});
+	return tool;
 }
 
 export function registerApplyPatchExtension(pi: ApplyPatchExtensionAPI): void {
 	pi.registerTool(createApplyPatchTool());
 
 	pi.on("session_start", async (_event, ctx) => {
+		clearApplyPatchRenderState();
 		syncToolset(pi, ctx.model);
 	});
 
@@ -1580,6 +1575,10 @@ export function registerApplyPatchExtension(pi: ApplyPatchExtensionAPI): void {
 
 	pi.on("before_agent_start", async (_event, ctx) => {
 		syncToolset(pi, ctx.model);
+	});
+
+	pi.on("agent_end", () => {
+		clearApplyPatchRenderState();
 	});
 }
 

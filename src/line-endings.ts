@@ -43,6 +43,10 @@ export function replacementsAroundContext(
 	return replacements;
 }
 
+function pushAll<T>(target: T[], values: readonly T[]): void {
+	for (const value of values) target.push(value);
+}
+
 /**
  * A file split into lines that remember their own line ending, so an update rewrites only the lines a
  * patch touches. Mirrors Codex `codex-rs/apply-patch/src/text_file.rs`: unchanged lines keep their
@@ -80,11 +84,14 @@ export class SourceText {
 		const next: SourceLine[] = [];
 		let sourceIndex = 0;
 		for (const { start, oldLength, newLines } of [...replacements].sort((left, right) => left.start - right.start)) {
-			next.push(...this.lines.slice(sourceIndex, start));
-			next.push(...newLines.map((text) => ({ text, ending: this.preferredEnding })));
+			pushAll(next, this.lines.slice(sourceIndex, start));
+			pushAll(
+				next,
+				newLines.map((text) => ({ text, ending: this.preferredEnding })),
+			);
 			sourceIndex = start + oldLength;
 		}
-		next.push(...this.lines.slice(sourceIndex));
+		pushAll(next, this.lines.slice(sourceIndex));
 		return next.map((line) => line.text + (line.ending ?? this.preferredEnding)).join("");
 	}
 }

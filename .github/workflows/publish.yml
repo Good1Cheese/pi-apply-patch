@@ -1,4 +1,4 @@
-name: publish
+name: release checks
 
 on:
   release:
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 jobs:
-  publish:
+  verify:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -33,11 +33,8 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Check (tsgo + biome)
+      - name: Check (typecheck, lint, tests)
         run: bun run check
-
-      - name: Unit tests
-        run: bun run test
 
       - name: Package smoke
         run: npm pack --dry-run
@@ -53,13 +50,13 @@ jobs:
             exit 1
           fi
 
-      - name: Distribution
+      - name: Git installation instructions
         run: |
           version="$(node -p "require('./package.json').version")"
           {
             echo "## pi-apply-patch ${version}"
             echo
-            echo "Distributed via git, not npm: the unscoped npm name belongs to another project."
-            echo "Install with \`pi install git:github.com/${GITHUB_REPOSITORY}\` (or \`senpi install\`)."
+            echo "Distributed via git only. This workflow does not publish to npm."
+            echo "Install with \`pi install git:github.com/${GITHUB_REPOSITORY}\`."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "pi-apply-patch ${version} is distributed via git: pi install git:github.com/${GITHUB_REPOSITORY}"

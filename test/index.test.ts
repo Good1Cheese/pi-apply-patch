@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -9,7 +10,7 @@ import {
 	applyPatchDetailed,
 	createApplyPatchTool,
 	extractPatchedPaths,
-	type FreeformToolFormat,
+	getApplyPatchRenderStateSize,
 	isOpenAIGptModel,
 	PatchParseError,
 	registerApplyPatchExtension,
@@ -92,7 +93,7 @@ function createToolsetTestApi(initialActiveTools: string[]): {
 }
 
 async function createTempDirectory(): Promise<string> {
-	const directory = await mkdtemp(path.join(process.cwd(), "test-temp-"));
+	const directory = await mkdtemp(path.join(tmpdir(), "pi-apply-patch-index-"));
 	tempDirectories.push(directory);
 	return directory;
 }
@@ -107,16 +108,12 @@ afterEach(async () => {
 });
 
 describe("pi-apply-patch", () => {
-	it("#given extension #when registered #then exposes codex freeform apply_patch tool", () => {
+	it("#given extension #when registered #then exposes codex grammar apply_patch tool", () => {
 		// given
-		let capturedToolName: string | undefined;
-		let capturedDescription: string | undefined;
-		let capturedFreeform: FreeformToolFormat | undefined;
+		let capturedTool: ReturnType<typeof createApplyPatchTool> | undefined;
 		const extensionApi = {
 			registerTool(tool: ReturnType<typeof createApplyPatchTool>) {
-				capturedToolName = tool.name;
-				capturedDescription = tool.description;
-				capturedFreeform = tool.freeform;
+				capturedTool = tool;
 			},
 			on() {
 				return () => {};
@@ -131,16 +128,15 @@ describe("pi-apply-patch", () => {
 		registerApplyPatchExtension(extensionApi);
 
 		// then
-		expect(capturedToolName).toBe("apply_patch");
-		expect(capturedDescription).toBe(APPLY_PATCH_FREEFORM_DESCRIPTION);
-		expect(capturedFreeform).toEqual({
+		expect(capturedTool?.name).toBe("apply_patch");
+		expect(capturedTool?.description).toBe(APPLY_PATCH_FREEFORM_DESCRIPTION);
+		expect(capturedTool?.constrainedSampling).toEqual({
 			type: "grammar",
-			syntax: "lark",
-			definition: APPLY_PATCH_LARK_GRAMMAR,
+			variants: { openai_lark: APPLY_PATCH_LARK_GRAMMAR },
 		});
 	});
 
-	it("#given GPT model after reload with apply_patch already active #when session starts #then keeps apply_patch active", async () => {
+	it("#given GPT model after reload with apply_patch already active #when session starts #then keeps apply_patch active without calling setActiveTools", async () => {
 		// given
 		const harness = createToolsetTestApi(["read", "bash", "apply_patch"]);
 		registerApplyPatchExtension(harness.api);
@@ -150,7 +146,7 @@ describe("pi-apply-patch", () => {
 
 		// then
 		expect(harness.getActiveTools()).toEqual(["read", "bash", "apply_patch"]);
-		expect(harness.getSetActiveToolsCalls()).toEqual([["read", "bash", "apply_patch"]]);
+		expect(harness.getSetActiveToolsCalls()).toEqual([]);
 	});
 
 	it("#given GPT model with stale edit tools #when session starts #then normalizes to apply_patch only", async () => {
@@ -218,6 +214,83 @@ describe("pi-apply-patch", () => {
 
 		// then
 		expect(harness.getActiveTools()).toEqual(["read", "edit", "write"]);
+	});
+
+	it("#given toolset matching neither mode #when model switches between GPT and non GPT #then setActiveTools is called once per switch", async () => {
+		// given
+		const harness = createToolsetTestApi(["read", "edit", "write"]);
+		registerApplyPatchExtension(harness.api);
+
+		// when
+		await harness.trigger("session_start", { provider: "openai", id: "gpt-5" });
+		await harness.trigger("model_select", { provider: "anthropic", id: "claude-sonnet-4" });
+		await harness.trigger("model_select", { provider: "openai", id: "gpt-5" });
+
+		// then
+		expect(harness.getSetActiveToolsCalls()).toEqual([
+			["read", "apply_patch"],
+			["read", "edit", "write"],
+			["read", "apply_patch"],
+		]);
+	});
+
+	it("#given active tools with the same names in a different order #when session starts #then order is kept and setActiveTools is not called", async () => {
+		// given
+		const harness = createToolsetTestApi(["apply_patch", "read"]);
+		registerApplyPatchExtension(harness.api);
+
+		// when
+		await harness.trigger("session_start", { provider: "openai", id: "gpt-5" });
+
+		// then
+		expect(harness.getActiveTools()).toEqual(["apply_patch", "read"]);
+		expect(harness.getSetActiveToolsCalls()).toEqual([]);
+	});
+
+	it("#given populated render memo #when agent ends #then render states are cleared", async () => {
+		// given
+		const harness = createToolsetTestApi(["read", "edit", "write"]);
+		registerApplyPatchExtension(harness.api);
+		createApplyPatchTool().renderCall?.(
+			{
+				input: `*** Begin Patch
+*** Update File: src/a.ts
+*** Add File: src/b.ts
+*** End Patch`,
+			},
+			identityTheme as never,
+			{ argsComplete: true, cwd: "/workspace/project", toolCallId: "agent-end-memo-call" } as never,
+		);
+		expect(getApplyPatchRenderStateSize()).toBe(1);
+
+		// when
+		await harness.trigger("agent_end", undefined);
+
+		// then
+		expect(getApplyPatchRenderStateSize()).toBe(0);
+	});
+
+	it("#given populated render memo #when a new session starts #then render states are cleared", async () => {
+		// given
+		const harness = createToolsetTestApi(["read", "edit", "write"]);
+		registerApplyPatchExtension(harness.api);
+		createApplyPatchTool().renderCall?.(
+			{
+				input: `*** Begin Patch
+*** Update File: src/a.ts
+*** Add File: src/b.ts
+*** End Patch`,
+			},
+			identityTheme as never,
+			{ argsComplete: true, cwd: "/workspace/project", toolCallId: "session-start-memo-call" } as never,
+		);
+		expect(getApplyPatchRenderStateSize()).toBe(1);
+
+		// when
+		await harness.trigger("session_start", { provider: "anthropic", id: "claude-sonnet-4" });
+
+		// then
+		expect(getApplyPatchRenderStateSize()).toBe(0);
 	});
 
 	it("#given raw codex patch #when executed #then applies file update", async () => {
@@ -932,6 +1005,54 @@ EOF`;
 		expect(text).toContain("apply_patch failed.");
 		expect(text).not.toContain("partially failed");
 		expect(text).toContain("No file actions were applied.");
+	});
+
+	it("#given patch deleting a missing file and adding another #when executed #then result is marked as error with details preserved", async () => {
+		// given
+		const directory = await createTempDirectory();
+		const patch = `*** Begin Patch
+*** Delete File: missing.txt
+*** Add File: added.txt
++created
+*** End Patch`;
+
+		// when
+		const result = await createApplyPatchTool().execute(
+			"apply-patch-is-error-test",
+			{ input: patch },
+			undefined,
+			undefined,
+			{ cwd: directory } as never,
+		);
+
+		// then
+		expect(result.isError).toBe(true);
+		expect(result.details?.result?.failures).toHaveLength(1);
+		expect(result.details?.result?.failures[0]?.filePath).toBe("missing.txt");
+		expect(result.details?.result?.appliedFiles).toEqual(["added.txt"]);
+		expect(await readFile(path.join(directory, "added.txt"), "utf-8")).toBe("created\n");
+	});
+
+	it("#given successful patch #when executed #then result is not marked as error", async () => {
+		// given
+		const directory = await createTempDirectory();
+		const patch = `*** Begin Patch
+*** Add File: ok.txt
++content
+*** End Patch`;
+
+		// when
+		const result = await createApplyPatchTool().execute(
+			"apply-patch-is-error-success-test",
+			{ input: patch },
+			undefined,
+			undefined,
+			{ cwd: directory } as never,
+		);
+
+		// then
+		expect(result.isError).toBeUndefined();
+		expect(result.details?.result?.failures).toEqual([]);
 	});
 
 	it("#given update of missing file #when executed #then discloses ENOENT reason without reread advice", async () => {

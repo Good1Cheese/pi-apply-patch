@@ -6,8 +6,7 @@
 
 ## Verification
 
-- [ ] `bun run check` (typecheck + biome)
-- [ ] `bun run test` (unit tests)
+- [ ] `npm run check` or `bun run check` (typecheck, lint, and tests)
 - [ ] `npm pack --dry-run` (release sanity)
 - [ ] `pi -e ./src/index.ts` smoke-tested locally, if behavior changed
 
@@ -15,4 +14,4 @@
 
 - [ ] Tool schema / grammar changes are documented in README if changed
 - [ ] Workspace path safety remains covered by tests
-- [ ] CHANGELOG entry added under `[Unreleased]` if user-facing
+- [ ] CHANGELOG entry added if user-facing

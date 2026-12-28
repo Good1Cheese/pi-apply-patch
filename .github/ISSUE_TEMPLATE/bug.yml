@@ -35,7 +35,7 @@ body:
     id: version
     attributes:
       label: pi-apply-patch version
-      placeholder: 0.1.0
+      placeholder: 0.1.5
     validations:
       required: false
 
@@ -43,6 +43,6 @@ body:
     id: pi-version
     attributes:
       label: pi-coding-agent version
-      placeholder: 0.71.0
+      placeholder: 1.12.0
     validations:
       required: false
